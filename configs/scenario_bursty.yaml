@@ -1,0 +1,5 @@
+# E4 - robustness: test traffic never seen in training.
+# Bursts start 3x more often and are 1.5x stronger than in configs/env.yaml.
+burst:
+  start_prob: {embb: 0.03, urllc: 0.03, mmtc: 0.06}
+  multiplier: {embb: 2.7, urllc: 3.75, mmtc: 4.5}

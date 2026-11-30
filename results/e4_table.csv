@@ -1,0 +1,6 @@
+method,eMBB nominal,eMBB bursty,eMBB delta,URLLC nominal,URLLC bursty,URLLC delta,mMTC nominal,mMTC bursty,mMTC delta,All 3 nominal,All 3 bursty,All 3 delta
+fixed,84.2,88.6,4.3,79.5,71.4,-8.1,40.0,15.4,-24.7,28.1,9.7,-18.4
+proportional,80.6,70.0,-10.5,17.6,8.5,-9.1,59.4,24.6,-34.8,16.6,7.2,-9.3
+greedy,80.1,76.4,-3.6,98.5,96.3,-2.2,40.3,18.4,-21.9,37.5,16.9,-20.6
+dqn,52.1,44.7,-7.4,95.4,91.0,-4.3,72.0,44.0,-28.0,37.5,20.3,-17.2
+ppo,21.7,15.0,-6.8,98.8,92.8,-5.9,76.3,39.1,-37.2,17.9,8.4,-9.5
