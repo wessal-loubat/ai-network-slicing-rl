@@ -5,23 +5,12 @@ action_mode="discrete"   (DQN): Discrete(K) over all PRB splits on a grid.
 """
 from __future__ import annotations
 
-import itertools
-
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
+from .actions import continuous_to_prb, discrete_action_table  # noqa: F401
 from .simulator import SLICES, SlicingSimulator, allocate_prb, load_config
-
-
-def discrete_action_table(n_prb: int, grid: int) -> np.ndarray:
-    """All (eMBB, URLLC, mMTC) PRB splits that are multiples of `grid` and sum to n_prb."""
-    units = n_prb // grid
-    table = [(e, u, units - e - u) for e, u in itertools.product(range(units + 1), repeat=2)
-             if e + u <= units]
-    table = np.array(table, dtype=int) * grid
-    table[:, 0] += n_prb - table.sum(axis=1)  # leftover PRBs (if n_prb % grid) go to eMBB
-    return table
 
 
 class SlicingEnv(gym.Env):
@@ -54,8 +43,7 @@ class SlicingEnv(gym.Env):
     def action_to_prb(self, action) -> np.ndarray:
         if self.action_mode == "discrete":
             return self.table[int(action)].copy()
-        shares = (np.clip(np.asarray(action, dtype=float), -1.0, 1.0) + 1.0) / 2.0
-        return allocate_prb(shares, self.sim.n_prb)
+        return continuous_to_prb(action, self.sim.n_prb)
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)

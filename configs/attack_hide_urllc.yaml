@@ -1,0 +1,6 @@
+# E7 - telemetry poisoning: the reported URLLC load (queue, arrivals, latency KPI)
+# is reduced by a fraction `strength`, so the controller under-provisions the critical slice.
+attack:
+  kind: hide_urllc
+  strength: 0.5      # fraction of the URLLC load hidden (0 = no attack, 1 = fully hidden)
+  prob: 1.0          # probability that the attack is active in a given 10-ms interval

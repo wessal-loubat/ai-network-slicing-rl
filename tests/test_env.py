@@ -137,6 +137,83 @@ def test_greedy_gives_urllc_priority_under_overload(cfg):
     assert prb[URLLC] > prb[MMTC] and prb[URLLC] > 33
 
 
+# ---------------------------------------------------------------- safety shield
+def test_apply_floor():
+    from src.shield import apply_floor
+    for prb, floor in (([60, 10, 30], 25), ([100, 0, 0], 40), ([0, 0, 100], 100), ([50, 30, 20], 10)):
+        out = apply_floor(np.array(prb), floor, 100)
+        assert out.sum() == 100 and (out >= 0).all()
+        assert out[URLLC] >= min(floor, 100)
+        if prb[URLLC] >= floor:
+            assert np.array_equal(out, prb)  # no-op when the policy already meets the floor
+
+
+def test_shield_reduces_urllc_violations(cfg):
+    from src.baselines import proportional_policy
+    from src.shield import shielded
+    sim = SlicingSimulator(cfg)
+    base = np.mean([run_episode(proportional_policy, sim, s, 1.0)["sla_urllc"] for s in range(5)])
+    safe = np.mean([run_episode(shielded(proportional_policy, 1.5), sim, s, 1.0)["sla_urllc"]
+                    for s in range(5)])
+    assert safe > base + 50  # proportional ignores the latency budget; the shield fixes it
+
+
+def test_greedy_margin_override(cfg):
+    from src.baselines import greedy_policy
+    sim = SlicingSimulator(cfg)
+    sim.reset(seed=3, load=1.0)
+    sim.step(np.array([34, 33, 33]))
+    assert greedy_policy(sim, urllc_margin=3.0)[URLLC] >= greedy_policy(sim, urllc_margin=1.0)[URLLC]
+
+
+def test_tail_statistics(cfg):
+    from src.evaluate import evaluate
+    df, tail = evaluate({("greedy", 0): BASELINES["greedy"]}, cfg, [1.0], 3)
+    assert len(df) == 3 and len(tail) == 1
+    t = tail.iloc[0]
+    assert t["n_intervals"] == 3 * cfg["horizon"]
+    assert t["urllc_latency_p999_ms"] >= t["urllc_latency_p99_ms"]
+    assert np.isclose(t["urllc_violation_prob"], 100 - df["sla_urllc"].mean())
+
+
+# ---------------------------------------------------------------- telemetry attacks
+def test_attack_corrupts_view_not_physics(cfg):
+    from src.attacks import Attack
+    sim = SlicingSimulator(cfg)
+    sim.reset(seed=4, load=1.0)
+    sim.step(np.array([50, 25, 25]))
+    true_q = sim.queue.copy()
+    view = Attack("hide_urllc", 0.5).view(sim)
+    assert np.isclose(view.demand_prb_estimate()[URLLC], 0.5 * sim.demand_prb_estimate()[URLLC])
+    assert view.observation().shape == (15,)
+    assert np.array_equal(sim.queue, true_q)  # the real state is untouched
+    spoof = Attack("cqi_spoof", 3).view(sim)
+    assert spoof.cqi[URLLC] == min(15, sim.cqi[URLLC] + 3)
+
+
+def test_zero_strength_attack_is_identity(cfg):
+    from src.attacks import Attack, attacked
+    sim = SlicingSimulator(cfg)
+    clean = run_episode(BASELINES["greedy"], sim, 11, 1.0)
+    same = run_episode(attacked(BASELINES["greedy"], Attack("hide_urllc", 0.0)), sim, 11, 1.0)
+    assert clean == same
+
+
+def test_mac_shield_resists_hidden_urllc_load(cfg):
+    from src.attacks import Attack, attacked
+    from src.shield import shielded
+    sim = SlicingSimulator(cfg)
+    atk = Attack("hide_urllc", 0.75)
+    hit = np.mean([run_episode(attacked(BASELINES["greedy"], atk), sim, s, 1.0)["sla_urllc"]
+                   for s in range(5)])
+    mac = np.mean([run_episode(shielded(attacked(BASELINES["greedy"], atk), 1.5), sim, s, 1.0)["sla_urllc"]
+                   for s in range(5)])
+    ric = np.mean([run_episode(attacked(shielded(BASELINES["greedy"], 1.5), atk), sim, s, 1.0)["sla_urllc"]
+                   for s in range(5)])
+    assert mac > hit + 20     # the attack hurts the controller, the MAC-level shield restores URLLC
+    assert mac > ric + 20     # a shield reading the poisoned telemetry is fooled too
+
+
 # ---------------------------------------------------------------- Gymnasium
 def test_gym_env_api(cfg):
     gym = pytest.importorskip("gymnasium")

@@ -1,0 +1,6 @@
+# E7 - telemetry poisoning: the reported URLLC CQI is increased by `strength` levels,
+# so the channel looks better than it is and fewer PRBs seem necessary.
+attack:
+  kind: cqi_spoof
+  strength: 3        # CQI levels added (3GPP 4-bit CQI table, capped at 15)
+  prob: 1.0

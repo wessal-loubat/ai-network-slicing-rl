@@ -18,12 +18,15 @@ def proportional_policy(sim: SlicingSimulator) -> np.ndarray:
     return allocate_prb(sim.demand_prb_estimate(), sim.n_prb)
 
 
-def greedy_policy(sim: SlicingSimulator) -> np.ndarray:
+def greedy_policy(sim: SlicingSimulator, urllc_margin: float | None = None) -> np.ndarray:
     """Strict priority URLLC > eMBB > mMTC, each served up to its SLA need
-    (times a safety margin). Leftover PRBs go to eMBB (elastic best effort)."""
+    (times a safety margin). Leftover PRBs go to eMBB (elastic best effort).
+    urllc_margin overrides the URLLC margin of the config (shield sweep, E6)."""
     demand = sim.demand_prb_estimate()
     bpp = bits_per_prb(sim.cfg, sim.cqi)
     margin = per_slice(sim.cfg["greedy_margin"])
+    if urllc_margin is not None:
+        margin[URLLC] = urllc_margin
     # URLLC: drain time <= Lmax  <=>  capacity >= offered * dt / Lmax.
     need_u = demand[URLLC] * (1e3 * sim.dt / sim.urllc_lmax)
     need_e = min(demand[EMBB], sim.rmin_bits / bpp[EMBB])

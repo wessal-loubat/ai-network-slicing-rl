@@ -1,0 +1,6 @@
+# E7 - noisy / randomly perturbed telemetry: multiplicative Gaussian noise of std
+# `strength` on the reported queues and arrivals of every slice.
+attack:
+  kind: noise
+  strength: 0.5
+  prob: 1.0

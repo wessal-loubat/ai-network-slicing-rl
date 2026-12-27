@@ -77,7 +77,6 @@ def plot_e2(csv: Path, fig_dir: Path, load: float = 1.0):
     axes[0].set_xticks(x, [g for _, g in groups])
     axes[0].set_ylabel("Intervals meeting the SLA (%)")
     axes[0].set_ylim(0, 105)
-    axes[0].legend(ncol=len(methods), fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 1.18))
 
     for ax, col, ylabel in [(axes[1], "urllc_latency_p95_ms", "URLLC p95 latency (ms)"),
                             (axes[2], "utilization", "PRB utilization (%)")]:
@@ -92,8 +91,11 @@ def plot_e2(csv: Path, fig_dir: Path, load: float = 1.0):
     axes[1].legend(fontsize=7)
     for ax in axes:
         ax.grid(axis="y", alpha=0.3)
-    fig.suptitle(f"E2 - Comparison of the 5 methods (load {load:.0%}, 20 test traces)", y=1.04)
-    fig.tight_layout()
+    fig.suptitle(f"E2 - Comparison of the 5 methods (load {load:.0%}, 20 test traces)")
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, ncol=len(methods), fontsize=8, loc="upper center",
+               bbox_to_anchor=(0.5, 0.95), frameon=False)
     _save(fig, fig_dir, "e2_comparison")
 
     table = summarize(df).xs(load, level="load").reindex(methods)
@@ -123,7 +125,7 @@ def plot_e3(csv: Path, fig_dir: Path):
     axes[0].set_ylabel("Intervals meeting the SLA (%)")
     axes[0].set_ylim(0, 105)
     axes[-1].legend(fontsize=7)
-    fig.suptitle("E3 - Sensitivity to the traffic load", y=1.03)
+    fig.suptitle("E3 - Sensitivity to the traffic load")
     fig.tight_layout()
     _save(fig, fig_dir, "e3_load_sensitivity")
 
@@ -178,14 +180,102 @@ def plot_e5(v1_csv: Path, v2_csv: Path, fig_dir: Path, load: float = 1.0):
         ax.legend(fontsize=7)
     axes[0][0].set_ylabel("Intervals meeting the SLA (%)")
     axes[0][0].set_ylim(0, 105)
-    fig.suptitle(f"E5 - Reward ablation (load {load:.0%})", y=1.03)
+    fig.suptitle(f"E5 - Reward ablation (load {load:.0%})")
     fig.tight_layout()
     _save(fig, fig_dir, "e5_reward_ablation")
 
 
+def plot_e6(tail_csv: Path, fig_dir: Path, load: float = 1.0, name: str = "e6_shield_pareto",
+            title: str = "E6 - Safety shield: efficiency vs URLLC risk"):
+    """Pareto front: URLLC violation probability (x, log) vs non-critical SLA compliance (y).
+    One line per family (greedy, PPO+shield, DQN+shield) across safety margins m."""
+    import re
+    import pandas as pd
+
+    tail = pd.read_csv(tail_csv)
+    tail = tail[tail["load"] == load]
+    g = tail.groupby("method", sort=False)[["urllc_violation_prob", "noncritical_sla"]]
+    mean, std = g.mean(), g.std().fillna(0.0)
+
+    fig, ax = plt.subplots(figsize=(6.2, 4.2))
+    families = {"greedy": r"^greedy@([\d.]+)$", "dqn": r"^dqn\+shield@([\d.]+)$",
+                "ppo": r"^ppo\+shield@([\d.]+)$"}
+    for fam, pat in families.items():
+        pts = sorted((float(re.match(pat, m).group(1)), m) for m in mean.index if re.match(pat, m))
+        if not pts:
+            continue
+        xs = [max(mean.loc[m, "urllc_violation_prob"], 1e-2) for _, m in pts]
+        ys = [mean.loc[m, "noncritical_sla"] for _, m in pts]
+        label = "Greedy (margin m)" if fam == "greedy" else f"{fam.upper()} + shield (margin m)"
+        ax.errorbar(xs, ys, xerr=[std.loc[m, "urllc_violation_prob"] for _, m in pts],
+                    yerr=[std.loc[m, "noncritical_sla"] for _, m in pts], color=COLORS[fam],
+                    marker="o", ms=4, capsize=2, label=label)
+        for (mg, _), x, y in zip(pts, xs, ys):
+            ax.annotate(f"m={mg:g}", (x, y), textcoords="offset points", xytext=(4, 4),
+                        fontsize=6, color=COLORS[fam])
+    for m in ("dqn", "ppo", "fixed", "proportional"):  # unshielded reference points
+        if m in mean.index:
+            ax.errorbar(max(mean.loc[m, "urllc_violation_prob"], 1e-2), mean.loc[m, "noncritical_sla"],
+                        xerr=std.loc[m, "urllc_violation_prob"], yerr=std.loc[m, "noncritical_sla"],
+                        marker="x", ms=7, ls="none", color=COLORS[m], label=f"{LABELS[m]} (no shield)")
+    ax.set_xscale("log")
+    ax.set_xlabel("URLLC violation probability (% of 10-ms intervals, log)")
+    ax.set_ylabel("eMBB + mMTC SLA compliance (%)")
+    ax.set_title(f"{title} (load {load:.0%})")
+    ax.grid(alpha=0.3, which="both")
+    ax.legend(fontsize=7)
+    fig.tight_layout()
+    _save(fig, fig_dir, name)
+
+
+def plot_e7(tail_csv: Path, fig_dir: Path, name: str, load: float = 1.0):
+    """URLLC violation probability and non-critical SLA compliance vs attack strength.
+    Line style: plain controller (dashed), shield at the MAC (solid), shield in the RIC (dotted)."""
+    import pandas as pd
+
+    tail = pd.read_csv(tail_csv)
+    tail = tail[tail["load"] == load]
+    kind = tail["attack_kind"].iloc[-1]
+    g = tail.groupby(["method", "attack_strength"], sort=False)[["urllc_violation_prob", "noncritical_sla"]]
+    mean, std = g.mean(), g.std().fillna(0.0)
+    methods = list(dict.fromkeys(tail["method"]))
+
+    def style(m):
+        fam = m.split("+")[0].split("@")[0]
+        protected = "shield" in m or "@" in m          # greedy@m carries the MAC floor too
+        ls = ":" if m.endswith("/ric") else ("-" if protected else "--")
+        suffix = " + shield (RIC)" if m.endswith("/ric") else (" + shield (MAC)" if protected else "")
+        return COLORS.get(fam, "k"), ls, LABELS.get(fam, fam) + suffix
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8))
+    for m in methods:
+        d_m = mean.loc[m].sort_index()
+        s_m = std.loc[m].reindex(d_m.index)
+        color, ls, lab = style(m)
+        for ax, col in zip(axes, ["urllc_violation_prob", "noncritical_sla"]):
+            y = d_m[col].clip(lower=1e-2) if col == "urllc_violation_prob" else d_m[col]
+            ax.errorbar(d_m.index, y, yerr=s_m[col], color=color, ls=ls, marker="o", ms=3,
+                        capsize=2, label=lab)
+    unit = "CQI levels added" if kind == "cqi_spoof" else ("noise std" if kind == "noise"
+                                                         else "fraction of URLLC load hidden")
+    for ax in axes:
+        ax.set_xlabel(f"Attack strength ({unit})")
+        ax.grid(alpha=0.3, which="both")
+    axes[0].set_yscale("log")
+    axes[0].set_ylabel("URLLC violation probability (%, log)")
+    axes[1].set_ylabel("eMBB + mMTC SLA compliance (%)")
+    fig.suptitle(f"E7 - Telemetry attack '{kind}' (load {load:.0%})")
+    fig.tight_layout()
+    handles, labels = axes[1].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=4,
+               fontsize=8, frameon=False)
+    _save(fig, fig_dir, name)
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("figure", choices=["e1", "e2", "e3", "e4", "e5"])
+    p.add_argument("figure", choices=["e1", "e2", "e3", "e4", "e5", "e6", "e6b",
+                                      "e7-hide", "e7-cqi", "e7-noise"])
     p.add_argument("--rl-dir", default=str(ROOT / "results" / "rl"))
     p.add_argument("--csv", default=str(ROOT / "results" / "e2.csv"))
     p.add_argument("--fig-dir", default=str(ROOT / "figures"))
@@ -202,6 +292,14 @@ def main():
         table_e4(res / "e2.csv", res / "e4.csv")
     elif args.figure == "e5":
         plot_e5(res / "e2_v1.csv", res / "e2.csv", Path(args.fig_dir))
+    elif args.figure == "e6":
+        plot_e6(res / "e6_tail.csv", Path(args.fig_dir))
+    elif args.figure.startswith("e7-"):
+        short = args.figure.removeprefix("e7-")
+        plot_e7(res / f"e7_{short}_tail.csv", Path(args.fig_dir), name=f"e7_attack_{short}")
+    elif args.figure == "e6b":  # same front under unseen bursty traffic
+        plot_e6(res / "e6_bursty_tail.csv", Path(args.fig_dir), name="e6_shield_pareto_bursty",
+                title="E6b - Safety shield under unseen bursts")
 
 
 if __name__ == "__main__":
