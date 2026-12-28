@@ -27,7 +27,7 @@ import pandas as pd
 from functools import partial
 
 from .baselines import BASELINES, greedy_policy
-from .env.simulator import LATENCY_CAP_MS, SLICES, URLLC, SlicingSimulator, load_config
+from .env.simulator import LATENCY_CAP_MS, SLICES, URLLC, SlicingSimulator, allocate_prb, load_config
 from .attacks import Attack, attacked
 from .shield import shielded
 
@@ -92,14 +92,14 @@ def rl_policy(model_path: Path, algo: str, cfg: dict) -> Callable[[SlicingSimula
         from .sb3_numpy import load
         model = load(model_path, algo)
     if algo == "ppo":
-        to_prb = lambda a: continuous_to_prb(a, cfg["n_prb"])  # noqa: E731
-    else:
+        to_prb = lambda a, n: continuous_to_prb(a, n)  # noqa: E731
+    else:  # DQN picks a split of the trained 100-PRB grid, applied as shares of the current PRBs
         table = discrete_action_table(int(cfg["n_prb"]), int(cfg["discrete_grid"]))
-        to_prb = lambda a: table[int(a)].copy()  # noqa: E731
+        to_prb = lambda a, n: allocate_prb(table[int(a)].astype(float), n)  # noqa: E731
 
     def policy(sim: SlicingSimulator) -> np.ndarray:
         action, _ = model.predict(sim.observation(), deterministic=True)
-        return to_prb(action)
+        return to_prb(action, sim.n_prb)
     return policy
 
 

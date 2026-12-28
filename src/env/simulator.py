@@ -142,7 +142,14 @@ class SlicingSimulator:
     # ------------------------------------------------------------------ API
     def reset(self, seed: int, load: float | None = None) -> np.ndarray:
         load = self.cfg["load"] if load is None else load
-        self.trace = generate_trace(self.cfg, seed, load, self.horizon)
+        return self.reset_with_trace(generate_trace(self.cfg, seed, load, self.horizon))
+
+    def reset_with_trace(self, trace: dict) -> np.ndarray:
+        """Start an episode on a given trace (dict with arrivals (T, 3), cqi (T, 3), seed, load),
+        e.g. real traffic. The episode length is the trace length."""
+        self.trace = trace
+        self.horizon = len(trace["arrivals"])
+        self.n_prb = int(self.cfg["n_prb"])
         self.t = 0
         self.queue = np.zeros(len(SLICES))
         self.last_arrivals = np.zeros(len(SLICES))

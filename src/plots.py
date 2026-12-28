@@ -272,10 +272,104 @@ def plot_e7(tail_csv: Path, fig_dir: Path, name: str, load: float = 1.0):
     _save(fig, fig_dir, name)
 
 
+def plot_e8(csv: Path, fig_dir: Path, square: int | None = None, day: str = "2013-11-13"):
+    """E8: slow-loop strategies on real traffic (bars) + one real day (capacity vs need)."""
+    import pandas as pd
+    from .env.simulator import load_config
+    from .forecast import NeedForecaster
+    from .milan import MilanTraffic, load_two_timescale_config
+    from .two_timescale import SLOW, SlowController, capacity_timeline
+
+    df = pd.read_csv(csv)
+    cols = ["energy", "urllc_violation_prob", "noncritical_sla", "switches_per_day"]
+    per_seed = df.groupby(["fast", "slow", "seed"], sort=False)[cols].mean()
+    g = per_seed.groupby(level=["fast", "slow"], sort=False)
+    mean, std = g.mean(), g.std().fillna(0.0)
+    fasts = list(dict.fromkeys(df["fast"]))
+    slow_colors = {"static": "#7f7f7f", "reactive": "#ff7f0e", "predictive": "#9467bd", "oracle": "#17becf"}
+
+    fig = plt.figure(figsize=(13, 6.4))
+    gs = fig.add_gridspec(2, 4, height_ratios=[1, 1.1])
+    titles = {"energy": "Energy (relative to max mode)", "urllc_violation_prob": "URLLC violations (%)",
+              "noncritical_sla": "eMBB + mMTC SLA (%)", "switches_per_day": "Mode switches per day"}
+    w = 0.8 / len(SLOW)
+    for j, col in enumerate(cols):
+        ax = fig.add_subplot(gs[0, j])
+        x = np.arange(len(fasts))
+        for i, sk in enumerate(SLOW):
+            ax.bar(x + (i - 1.5) * w, [mean.loc[(f, sk), col] for f in fasts], w,
+                   yerr=[std.loc[(f, sk), col] for f in fasts], capsize=2,
+                   color=slow_colors[sk], label=sk)
+        ax.set_xticks(x, ["Greedy + shield" if f == "greedy" else f.upper().replace("+SHIELD", " + shield")
+                          for f in fasts], fontsize=8)
+        ax.set_title(titles[col], fontsize=9)
+        ax.grid(axis="y", alpha=0.3)
+        if col == "urllc_violation_prob":
+            ax.set_yscale("log")
+    fig.axes[0].legend(fontsize=7, title="slow loop", title_fontsize=7)
+
+    cfg, tcfg = load_config(), load_two_timescale_config()
+    mt = MilanTraffic(tcfg)
+    sl = tcfg["slow_loop"]
+    fc = NeedForecaster(mt, cfg, int(sl["period_slots"]), float(sl["forecast_quantile"]))
+    if square is None:  # the square with the busiest weekday profile among the median ones
+        square = sorted(mt.squares, key=lambda q: fc.series[q].mean())[len(mt.squares) // 2]
+    ax = fig.add_subplot(gs[1, :])
+    hours = np.arange(144) / 6
+    need = None
+    for sk, ls, lw in (("reactive", "-", 3.0), ("predictive", "--", 1.8), ("oracle", ":", 1.6)):
+        need, cap = capacity_timeline(SlowController(sk, fc, tcfg), mt, cfg, square, day)
+        ax.step(hours, cap * sl["target_util"], where="post", color=slow_colors[sk], lw=lw, ls=ls,
+                label=f"{sk}: 90 % of active capacity")
+    ax.plot(hours, need, color="k", lw=1.2, label="true PRB need (real traffic)")
+    ax.set_xlabel(f"Hour of day, square {square}, {day} (test day, Milan local time)")
+    ax.set_ylabel("PRBs")
+    ax.set_xticks(range(0, 25, 3))
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=7, ncol=4, loc="upper left")
+    fig.suptitle("E8 - Two-timescale control on real Milan traffic: slow loop (capacity mode, 30 min) "
+                 "+ fast loop (10 ms)")
+    fig.tight_layout()
+    _save(fig, fig_dir, "e8_two_timescale")
+
+
+def plot_e8b(sweep_csv: Path, e8_csv: Path, fig_dir: Path):
+    """E8b: energy vs eMBB+mMTC SLA front of the slow loop (margin quantile sweep) + switches."""
+    import pandas as pd
+    sw = pd.read_csv(sweep_csv)
+    e8 = pd.read_csv(e8_csv)
+    e8 = e8[e8["fast"] == "greedy"].groupby("slow")[["energy", "noncritical_sla", "switches_per_day"]].mean()
+    colors = {"reactive": "#ff7f0e", "predictive": "#9467bd", "static": "#7f7f7f", "oracle": "#17becf"}
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), gridspec_kw={"width_ratios": [1.5, 1]})
+    for kind, mk in (("reactive", "o"), ("predictive", "s")):
+        d = sw[sw["slow"] == kind].sort_values("quantile")
+        axes[0].plot(d["energy"], d["noncritical_sla"], marker=mk, color=colors[kind], label=kind)
+        for _, r in d.iterrows():
+            axes[0].annotate(f"q={r['quantile']:g}", (r["energy"], r["noncritical_sla"]), fontsize=6,
+                             textcoords="offset points", xytext=(4, -9 if kind == "reactive" else 4),
+                             color=colors[kind])
+        axes[1].plot(d["quantile"], d["switches_per_day"], marker=mk, color=colors[kind], label=kind)
+    for kind in ("static", "oracle"):
+        axes[0].plot(e8.loc[kind, "energy"], e8.loc[kind, "noncritical_sla"], marker="*", ms=11,
+                     ls="none", color=colors[kind], label=f"{kind} (reference)")
+    axes[0].set_xlabel("Energy (relative to the largest mode)")
+    axes[0].set_ylabel("eMBB + mMTC SLA compliance (%)")
+    axes[0].set_title("Energy vs QoS (margin quantile q swept)", fontsize=10)
+    axes[1].set_xlabel("Margin quantile q")
+    axes[1].set_ylabel("Capacity-mode switches per day")
+    axes[1].set_title("Reconfigurations", fontsize=10)
+    for ax in axes:
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=7)
+    fig.suptitle("E8b - Slow loop on real Milan traffic: reactive vs predictive (30 squares x 7 test days)")
+    fig.tight_layout()
+    _save(fig, fig_dir, "e8b_energy_qos_front")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("figure", choices=["e1", "e2", "e3", "e4", "e5", "e6", "e6b",
-                                      "e7-hide", "e7-cqi", "e7-noise"])
+                                      "e7-hide", "e7-cqi", "e7-noise", "e8", "e8b"])
     p.add_argument("--rl-dir", default=str(ROOT / "results" / "rl"))
     p.add_argument("--csv", default=str(ROOT / "results" / "e2.csv"))
     p.add_argument("--fig-dir", default=str(ROOT / "figures"))
@@ -294,6 +388,10 @@ def main():
         plot_e5(res / "e2_v1.csv", res / "e2.csv", Path(args.fig_dir))
     elif args.figure == "e6":
         plot_e6(res / "e6_tail.csv", Path(args.fig_dir))
+    elif args.figure == "e8":
+        plot_e8(res / "e8.csv", Path(args.fig_dir))
+    elif args.figure == "e8b":
+        plot_e8b(res / "e8_sweep.csv", res / "e8.csv", Path(args.fig_dir))
     elif args.figure.startswith("e7-"):
         short = args.figure.removeprefix("e7-")
         plot_e7(res / f"e7_{short}_tail.csv", Path(args.fig_dir), name=f"e7_attack_{short}")
